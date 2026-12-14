@@ -40,9 +40,11 @@
 <div id="dashboard"></div>
 
 <script>
-  // ★ 공공데이터포털 일반 인증키(Decoding)를 아래 따옴표 안에 넣으세요.
-  // (만약 Decoding 키가 안 되면 Encoding 키를 넣어보세요)
-  const API_KEY = "d57b9515f9bd29978e203c18a1734a885ec9b4940c104220ab86a940aeeb741d";
+  // ★ 1. 공공데이터포털 일반 인증키 입력
+  const API_KEY = "여기에_발급받은_인증키를_입력하세요";
+
+  // ★ 2. 1단계에서 생성한 본인의 Cloudflare Worker 주소 입력 (끝에 / 제외)
+  const MY_PROXY_URL = "https://bus-proxy.txchrx.workers.dev";
 
   const STOP_GROUPS = [
     {
@@ -67,10 +69,8 @@
     }
   ];
 
-  // XML 또는 JSON 텍스트를 통합 파싱하는 함수
   function parseBusResponse(rawText) {
     const trimmed = rawText.trim();
-    // 1. JSON 응답인 경우
     if (trimmed.startsWith("{")) {
       const data = JSON.parse(trimmed);
       const headerCd = data?.msgHeader?.headerCd;
@@ -80,7 +80,6 @@
       }
       return { items: data?.msgBody?.itemList || [] };
     }
-    // 2. XML 응답인 경우 (인증키 오류 시 공공데이터포털은 종종 XML을 반환함)
     if (trimmed.startsWith("<")) {
       const parser = new DOMParser();
       const xml = parser.parseFromString(trimmed, "text/xml");
@@ -104,43 +103,19 @@
     return { error: "알 수 없는 응답 형식" };
   }
 
-  async function fetchWithTimeout(url, ms = 5000) {
-    const controller = new AbortController();
-    const id = setTimeout(() => controller.abort(), ms);
-    try {
-      const res = await fetch(url, { signal: controller.signal });
-      clearTimeout(id);
-      return res;
-    } catch (e) {
-      clearTimeout(id);
-      throw e;
-    }
-  }
-
   async function fetchStopData(arsId) {
-    // 이미 인코딩된 키(%)가 들어온 경우와 일반 키가 들어온 경우 모두 대응
     const encodedKey = API_KEY.includes("%") ? API_KEY : encodeURIComponent(API_KEY);
     const targetUrl = `http://ws.bus.go.kr/api/rest/stationinfo/getStationByUid?serviceKey=${encodedKey}&arsId=${arsId}&resultType=json`;
+    const requestUrl = `${MY_PROXY_URL}/?url=${encodeURIComponent(targetUrl)}`;
 
-    // 속도 및 안정성 순으로 병렬/순차 프록시 시도
-    const proxyUrls = [
-      `https://corsproxy.io/?${encodeURIComponent(targetUrl)}`,
-      `https://api.codetabs.com/v1/proxy?quest=${encodeURIComponent(targetUrl)}`,
-      `https://api.allorigins.win/raw?url=${encodeURIComponent(targetUrl)}`
-    ];
-
-    for (const pUrl of proxyUrls) {
-      try {
-        const res = await fetchWithTimeout(pUrl, 5000);
-        if (!res.ok) continue;
-        const text = await res.text();
-        if (!text) continue;
-        return parseBusResponse(text);
-      } catch (e) {
-        // 다음 프록시로 즉시 전환
-      }
+    try {
+      const res = await fetch(requestUrl);
+      if (!res.ok) return { error: `서버 오류 (${res.status})` };
+      const text = await res.text();
+      return parseBusResponse(text);
+    } catch (e) {
+      return { error: "연결 실패 (Worker 주소 및 인터넷 확인)" };
     }
-    return { error: "프록시 서버 일시 지연 (새로고침 클릭)" };
   }
 
   function getBusColorClass(busName) {
