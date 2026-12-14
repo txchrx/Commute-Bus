@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <meta name="theme-color" content="#1e293b">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <title>양재역 → 서초R&D 버스</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, "Pretendard", sans-serif; }
+    body { background-color: #0f172a; color: #f8fafc; padding: 14px; padding-bottom: 40px; }
+    header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px; padding-bottom: 10px; border-bottom: 1px solid #334155; }
+    h1 { font-size: 1.15rem; font-weight: 700; color: #38bdf8; }
+    button { background: #2563eb; color: white; border: none; padding: 8px 14px; border-radius: 8px; font-weight: 600; font-size: 0.9rem; cursor: pointer; }
+    button:active { background: #1d4ed8; }
+    .group-title { font-size: 0.85rem; font-weight: 700; color: #94a3b8; margin: 16px 0 8px 2px; text-transform: uppercase; letter-spacing: 0.5px; }
+    .card { background: #1e293b; border-radius: 12px; padding: 12px 14px; margin-bottom: 10px; border: 1px solid #334155; }
+    .stop-header { display: flex; justify-content: space-between; font-size: 0.9rem; color: #cbd5e1; margin-bottom: 8px; font-weight: 600; }
+    .stop-id { font-size: 0.75rem; color: #64748b; }
+    .bus-row { display: flex; justify-content: space-between; align-items: center; padding: 6px 0; border-top: 1px solid #293548; }
+    .bus-row:first-of-type { border-top: none; }
+    .bus-num { font-weight: 700; font-size: 1.05rem; }
+    .bus-red { color: #f87171; }
+    .bus-blue { color: #60a5fa; }
+    .bus-green { color: #4ade80; }
+    .bus-time { font-size: 0.95rem; font-weight: 600; text-align: right; }
+    .soon { color: #facc15; font-weight: 800; }
+    .sub-time { font-size: 0.75rem; color: #94a3b8; display: block; }
+    #status { font-size: 0.75rem; color: #94a3b8; text-align: right; margin-bottom: 8px; }
+  </style>
+</head>
+<body>
+
+<header>
+  <h1>🚌 양재역 → 서초R&D</h1>
+  <button onclick="fetchAll()">새로고침</button>
+</header>
+<div id="status">업데이트 대기 중...</div>
+<div id="dashboard"></div>
+
+<script>
+  // ★ 1단계에서 발급받은 공공데이터포털 일반 인증키(Decoding)를 아래 따옴표 안에 넣으세요.
+  const API_KEY = "d57b9515f9bd29978e203c18a1734a885ec9b4940c104220ab86a940aeeb741d";
+
+  // 정류장 및 대상 노선 설정 (arsId 기준)
+  const STOP_GROUPS = [
+    {
+      groupName: "1️⃣ 10번 출구 앞 (도보 1분)",
+      stops: [
+        { name: "양재역 (10번출구)", arsId: "22289", targetBuses: ["9200", "9300", "9201", "9100", "M6462"] }
+      ]
+    },
+    {
+      groupName: "2️⃣ 9번 출구 · 남북 횡단보도",
+      stops: [
+        { name: "양재스포타임앞", arsId: "22999", targetBuses: ["6", "11-3"] },
+        { name: "양재역커피빈앞", arsId: "22919", targetBuses: ["3003", "3000", "1006"] },
+        { name: "양재역 9번출구", arsId: "22903", targetBuses: ["G9633", "3100", "3101", "3100N"] }
+      ]
+    },
+    {
+      groupName: "3️⃣ 동서 횡단보도 · 중앙차로",
+      stops: [
+        { name: "양재역/서초문화예술회관", arsId: "22003", targetBuses: ["441", "6501", "3030", "M6467"] }
+      ]
+    }
+  ];
+
+  async function fetchStopData(arsId) {
+    // 브라우저 CORS 우회를 위해 allorigins 프록시 사용 (개인용 호출에 적합)
+    const targetUrl = `http://ws.bus.go.kr/api/rest/stationinfo/getStationByUid?serviceKey=${encodeURIComponent(API_KEY)}&arsId=${arsId}&resultType=json`;
+    const proxyUrl = `https://api.allorigins.win/get?url=${encodeURIComponent(targetUrl)}`;
+    
+    const res = await fetch(proxyUrl);
+    const json = await res.json();
+    const data = JSON.parse(json.contents);
+    return data?.msgBody?.itemList || [];
+  }
+
+  function getBusColorClass(busName) {
+    if (busName.startsWith("9") || busName.startsWith("3") || busName.startsWith("M") || busName.startsWith("G") || busName === "1006") return "bus-red";
+    if (busName === "441" || busName === "6501") return "bus-blue";
+    return "bus-green";
+  }
+
+  function formatArrival(msg) {
+    if (!msg) return "정보 없음";
+    if (msg.includes("곧 도착") || msg.includes("1분") || msg.includes("2분") || msg.includes("3분")) {
+      return `<span class="soon">${msg}</span>`;
+    }
+    return msg;
+  }
+
+  async function fetchAll() {
+    const statusEl = document.getElementById("status");
+    const dashEl = document.getElementById("dashboard");
+    statusEl.innerText = "실시간 정보 불러오는 중...";
+    
+    let html = "";
+    for (const group of STOP_GROUPS) {
+      html += `<div class="group-title">${group.groupName}</div>`;
+      for (const stop of group.stops) {
+        html += `<div class="card"><div class="stop-header"><span>${stop.name}</span><span class="stop-id">${stop.arsId}</span></div>`;
+        try {
+          const items = await fetchStopData(stop.arsId);
+          const filtered = items.filter(item => stop.targetBuses.includes(item.rtNm));
+          
+          if (filtered.length === 0) {
+            html += `<div class="bus-row"><span style="color:#64748b; font-size:0.85rem;">운행 정보 없음 또는 API 키 대기중</span></div>`;
+          } else {
+            // 도착 예정 시간이 빠른 순으로 정렬
+            filtered.sort((a, b) => parseInt(a.traTime1 || 9999) - parseInt(b.traTime1 || 9999));
+            for (const bus of filtered) {
+              html += `
+                <div class="bus-row">
+                  <span class="bus-num ${getBusColorClass(bus.rtNm)}">${bus.rtNm}</span>
+                  <div class="bus-time">
+                    ${formatArrival(bus.arrmsg1)}
+                    <span class="sub-time">다음: ${bus.arrmsg2 || "-"}</span>
+                  </div>
+                </div>`;
+            }
+          }
+        } catch (e) {
+          html += `<div class="bus-row"><span style="color:#ef4444; font-size:0.85rem;">조회 오류 (네트워크 확인)</span></div>`;
+        }
+        html += `</div>`;
+      }
+    }
+    dashEl.innerHTML = html;
+    const now = new Date();
+    statusEl.innerText = `최근 갱신: ${now.getHours().toString().padStart(2,'0')}:${now.getMinutes().toString().padStart(2,'0')}:${now.getSeconds().toString().padStart(2,'0')}`;
+  }
+
+  // 페이지 열릴 때 자동 실행
+  fetchAll();
+</script>
+</body>
+</html>
