@@ -40,10 +40,6 @@
 <div id="dashboard"></div>
 
 <script>
-  // ★ 1. 공공데이터포털 일반 인증키 입력
-  const API_KEY = "d57b9515f9bd29978e203c18a1734a885ec9b4940c104220ab86a940aeeb741d";
-
-  // ★ 2. 1단계에서 생성한 본인의 Cloudflare Worker 주소 입력 (끝에 / 제외)
   const MY_PROXY_URL = "https://bus-proxy.txchrx.workers.dev";
 
   const STOP_GROUPS = [
@@ -73,6 +69,7 @@
     const trimmed = rawText.trim();
     if (trimmed.startsWith("{")) {
       const data = JSON.parse(trimmed);
+      if (data.error) return { error: `Worker 오류: ${data.error}` };
       const headerCd = data?.msgHeader?.headerCd;
       const headerMsg = data?.msgHeader?.headerMsg;
       if (headerCd && headerCd !== "0") {
@@ -88,9 +85,6 @@
       if (headerCd && headerCd !== "0") {
         return { error: `API 응답: ${errMsg || "오류"} (코드 ${headerCd})` };
       }
-      if (errMsg && !headerCd) {
-        return { error: `인증키 확인 필요: ${errMsg}` };
-      }
       const itemNodes = Array.from(xml.querySelectorAll("itemList"));
       const items = itemNodes.map(node => ({
         rtNm: node.querySelector("rtNm")?.textContent || "",
@@ -100,21 +94,18 @@
       }));
       return { items };
     }
-    return { error: "알 수 없는 응답 형식" };
+    return { error: `예상치 못한 응답: ${trimmed.slice(0, 60)}` };
   }
 
   async function fetchStopData(arsId) {
-    const encodedKey = API_KEY.includes("%") ? API_KEY : encodeURIComponent(API_KEY);
-    const targetUrl = `http://ws.bus.go.kr/api/rest/stationinfo/getStationByUid?serviceKey=${encodedKey}&arsId=${arsId}&resultType=json`;
-    const requestUrl = `${MY_PROXY_URL}/?url=${encodeURIComponent(targetUrl)}`;
-
+    const requestUrl = `${MY_PROXY_URL}/?arsId=${arsId}`;
     try {
       const res = await fetch(requestUrl);
-      if (!res.ok) return { error: `서버 오류 (${res.status})` };
       const text = await res.text();
+      if (!res.ok) return { error: `HTTP ${res.status}: ${text.slice(0, 60)}` };
       return parseBusResponse(text);
     } catch (e) {
-      return { error: "연결 실패 (Worker 주소 및 인터넷 확인)" };
+      return { error: `통신 예외: ${e.message}` };
     }
   }
 
